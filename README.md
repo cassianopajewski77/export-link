@@ -21,6 +21,10 @@ Banco, login e arquivos no **Supabase**; site no **Cloudflare Workers** (arquivo
   - Segurança: a senha não é preenchida automaticamente (campos ficam bloqueados até o clique e são apagados ao sair
     da página) e `web/sessao.js` desconecta depois de 20 min sem uso (aviso 2 min antes, vale para todas as abas;
     sessão parada há mais tempo que isso exige entrar de novo).
+- **Baixar backup** (barra do topo, qualquer usuário): baixa um `.zip` com tudo da empresa para guardar fora do sistema
+  (OneDrive, pen drive): `documentos/<tipo>/<nº>.json` (cada proforma, invoice, packing list e formação de preço),
+  `arquivos/...` (toda a pasta da empresa no Storage, com os nomes de pasta do PC), `banco/<tabela>.json` (as tabelas
+  da empresa) e um `LEIA-ME.txt` com o resumo. Só lê; feito no navegador (`baixarBackup` em `web/ponte.js`).
 - `web/empresa.js` tem as telas da empresa: Cadastro do exportador (botão **Exportador**), **Usuários** (administrador
   da empresa) e **Empresas** (administrador da plataforma Export Link).
 
@@ -65,6 +69,8 @@ Configuração no painel: Build command vazio · Deploy command `npx wrangler de
 ```
 SEMENTE=/tmp/semente.json LIBS=<pasta com exceljs/dist> node testes/teste_ponte.js
 ```
+Botão Baixar backup (não precisa de semente; LIBS com `exceljs` e `jszip`): `LIBS=<node_modules> node testes/teste_backup.js`
+
 A semente é um JSON `{tabelas:{empresas, membros, plataforma_admins, clientes, produtos, tabelas_preco, precos, documentos, ...}}`:
 o export das tabelas de um Postgres local depois dos scripts 01 a 07 (por exemplo com `json_agg` de cada tabela).
 O teste cobre login, proforma, Storage, cadastro do exportador, Migrar arquivos, Usuários, Empresas e uma segunda
