@@ -430,6 +430,107 @@ async function migrarArquivos(){
   }catch(e){ aviso("Erro ao mover os arquivos: " + escH(e.message) + ". Recarregue e tente de novo.", true); }
 }
 
+/* ---------- Baixar backup: tudo da empresa num .zip ----------
+   Para guardar fora do sistema (OneDrive, pen drive). Leva:
+   - banco/<tabela>.json: as linhas de cada tabela desta empresa (documentos, clientes, produtos, preços...);
+   - documentos/<tipo>/<número>.json: cada proforma, invoice, packing list e formação de preço, um arquivo por documento;
+   - arquivos/...: todos os arquivos da pasta da empresa no Storage (pastas dos clientes, PDFs, Excel, pedidos, planilhas),
+     com os mesmos nomes de pasta do PC.
+   Só lê; quem é "Consulta" também pode baixar. O banco (RLS) já separa as empresas; o filtro por empresa_id é uma
+   garantia a mais para o administrador da plataforma que está dando suporte. */
+const URL_JSZIP = "https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js";
+const TABELAS_BACKUP = ["documentos", "clientes", "produtos", "tabelas_preco", "precos", "embalagens", "configuracoes", "de_para", "arquivos"];
+const nomeArquivoSeguro = s => String(s == null ? "" : s).replace(/[\\/:*?"<>|\u0000-\u001f]/g, "-").trim() || "sem-numero";
+let backupRodando = false;
+async function baixarBackup(){
+  if(backupRodando) return;
+  backupRodando = true;
+  const erros = [], cont = {};
+  try{
+    aviso("Backup: preparando…");
+    if(!window.JSZip) await carregarScript(URL_JSZIP);
+    if(!window.JSZip) throw new Error("não foi possível carregar o compactador (JSZip); verifique a internet e tente de novo");
+    const zip = new JSZip(), agora = new Date();
+    const json = o => JSON.stringify(o, null, 2);
+    // 1) banco
+    const {data: emp} = await sb.from("empresas").select("*").eq("id", EMP).single();
+    zip.file("banco/empresas.json", json(emp ? [emp] : [EMPRESA]));
+    try{ zip.file("banco/membros.json", json(await todas("membros", "email,papel,ativo,empresa_id", q => q.eq("empresa_id", EMP)))); }catch(e){ erros.push("membros: " + e.message); }
+    let docs = [];
+    for(const t of TABELAS_BACKUP){
+      aviso(`Backup: lendo ${t}…`);
+      try{
+        const linhas = await todas(t, "*", q => q.eq("empresa_id", EMP));
+        zip.file(`banco/${t}.json`, json(linhas)); cont[t] = linhas.length;
+        if(t === "documentos") docs = linhas;
+      }catch(e){ erros.push(e.message); }
+    }
+    // 2) um arquivo por documento, fácil de achar
+    const usados = new Set();
+    for(const d of docs){
+      let nome = `documentos/${nomeArquivoSeguro(d.tipo)}/${nomeArquivoSeguro(d.numero)}`;
+      for(let i = 2; usados.has(nome); i++) nome = nome.replace(/ \(\d+\)$/, "") + ` (${i})`;
+      usados.add(nome);
+      zip.file(nome + ".json", json(d.dados != null ? d.dados : d));
+    }
+    // 3) arquivos da pasta da empresa no Storage
+    aviso("Backup: listando arquivos…");
+    let chaves = [];
+    try{ chaves = (await listarTudo(PASTA.replace(/\/$/, ""), [])).filter(k => !k.endsWith("/" + MARCA_PASTA) && k !== MARCA_PASTA); }
+    catch(e){ erros.push("lista de arquivos: " + e.message); }
+    let feitos = 0, bytes = 0;
+    const fila = chaves.slice();
+    async function trabalhador(){
+      while(fila.length){
+        const k = fila.shift();
+        const rel = decodificar(PASTA && k.startsWith(PASTA) ? k.slice(PASTA.length) : k);
+        try{
+          const {data, error} = await sb.storage.from(BUCKET).download(k);
+          if(error || !data) throw new Error(error ? error.message : "vazio");
+          zip.file("arquivos/" + rel, data, {binary:true}); bytes += data.size || 0;
+        }catch(e){ erros.push(`arquivo ${rel}: ${e.message}`); }
+        feitos++;
+        aviso(`Backup: baixando arquivos ${feitos} de ${chaves.length} (${(bytes / 1048576).toFixed(1)} MB)…`);
+      }
+    }
+    await Promise.all(Array.from({length: Math.min(4, chaves.length)}, trabalhador));
+    cont.arquivos_storage = chaves.length - erros.filter(e => e.startsWith("arquivo ")).length;
+    // 4) leia-me
+    const porTipo = {};
+    docs.forEach(d => { porTipo[d.tipo] = (porTipo[d.tipo] || 0) + 1; });
+    const dataTxt = agora.toLocaleDateString("pt-BR") + " " + agora.toLocaleTimeString("pt-BR", {hour:"2-digit", minute:"2-digit"});
+    zip.file("LEIA-ME.txt", [
+      "BACKUP – Export Docs Pro (Export Link)",
+      `Empresa: ${EMPRESA.nome}`, `Gerado em: ${dataTxt}`, `Por: ${SESSAO.email || ""}`, "",
+      "Documentos:", ...Object.keys(porTipo).sort().map(t => `  ${t}: ${porTipo[t]}`), "",
+      `Arquivos da pasta da empresa: ${cont.arquivos_storage} (${(bytes / 1048576).toFixed(1)} MB)`, "",
+      "Pastas deste arquivo:",
+      "  documentos/  – cada proforma, invoice, packing list e formação de preço em um .json (o mesmo conteúdo do dados_*.json salvo na pasta do cliente)",
+      "  arquivos/    – os arquivos do sistema online com os mesmos nomes de pasta do PC (Clientes/<cód - nome>/<nº>/..., Produtos, Pedidos, planilhas)",
+      "  banco/       – cópia das tabelas do banco desta empresa (documentos, clientes, produtos, tabela de preço, embalagens...)", "",
+      "Guarde este arquivo em lugar seguro (por exemplo no OneDrive). Ele não substitui nada sozinho:",
+      "para recuperar documentos, fale com o suporte da Export Link.",
+      ...(erros.length ? ["", `ATENÇÃO: ${erros.length} item(ns) não entraram no backup:`, ...erros.map(e => "  - " + e)] : [])
+    ].join("\r\n"));
+    // 5) gera e baixa
+    aviso("Backup: compactando…");
+    const blob = await zip.generateAsync({type:"blob", compression:"DEFLATE", compressionOptions:{level:6}},
+      m => aviso(`Backup: compactando… ${Math.round(m.percent)}%`));
+    const dia = `${agora.getFullYear()}-${String(agora.getMonth() + 1).padStart(2, "0")}-${String(agora.getDate()).padStart(2, "0")}`;
+    const a = document.createElement("a"); a.href = URL.createObjectURL(blob);
+    a.download = `Backup Export Docs - ${nomeArquivoSeguro(EMPRESA.nome)} - ${dia}.zip`;
+    document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+    aviso("");
+    const msg = `Backup baixado: ${docs.length} documento(s) e ${cont.arquivos_storage} arquivo(s), ${(blob.size / 1048576).toFixed(1)} MB.`;
+    if(erros.length) alert(msg + `\n\n${erros.length} item(ns) não entraram (a lista está no LEIA-ME.txt dentro do backup):\n` + erros.slice(0, 10).join("\n"));
+    else if(typeof toast === "function") toast(msg);
+    window.PONTE.ultimoBackup = {documentos: docs.length, arquivos: cont.arquivos_storage, erros, tamanho: blob.size, nome: a.download};
+  }catch(e){
+    console.error(e); aviso("Não foi possível gerar o backup: " + escH(e && e.message || e) + ". Tente de novo.", true);
+  }finally{ backupRodando = false; }
+}
+window.PONTE.baixarBackup = baixarBackup;
+
 /* ---------- barra do usuário no topo ---------- */
 function barraUsuario(email){
   const top = document.querySelector("header.top"); if(!top) return;
@@ -437,6 +538,7 @@ function barraUsuario(email){
   const box = document.createElement("span"); box.className = "ponte-user";
   box.innerHTML = `<span class="ponte-empresa${suporte ? " suporte" : ""}" title="${suporte ? "Você está dando suporte nesta empresa" : "Empresa exportadora"}">${escH(EMPRESA.nome)}</span>
     <button class="btn ghost" type="button" data-p="arq" title="Pastas dos clientes, PDFs, Excel e pedidos salvos no sistema online">Arquivos</button>
+    <button class="btn ghost" type="button" data-p="bkp" title="Baixa num arquivo .zip todos os documentos e arquivos desta empresa, para guardar (por exemplo no OneDrive)">Baixar backup</button>
     <button class="btn ghost" type="button" data-p="imp" title="Envia a pasta Gerador de Proforma do PC (pastas dos clientes, base de fotos, SKUImagens, cadastros)">Importar do PC</button>
     ${admin ? `<button class="btn ghost" type="button" data-p="usu" title="Quem usa o sistema nesta empresa">Usuários</button>` : ""}
     ${SESSAO.plataforma ? `<button class="btn ghost" type="button" data-p="emp" title="Empresas exportadoras do Export Link (administração da plataforma)">Empresas</button>` : ""}
@@ -447,6 +549,7 @@ function barraUsuario(email){
   const b = n => box.querySelector(`[data-p="${n}"]`);
   b("arq").onclick = () => abrirArquivos("Clientes");
   b("imp").onclick = importarPasta;
+  b("bkp").onclick = baixarBackup;
   if(b("usu")) b("usu").onclick = () => window.EMPRESA_UI.usuarios();
   if(b("emp")) b("emp").onclick = () => window.EMPRESA_UI.empresas();
   if(b("mig")) b("mig").onclick = migrarArquivos;
