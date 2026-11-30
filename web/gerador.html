@@ -1737,8 +1737,16 @@ async function salvar(){
 }
 /* Localizar proforma: junta as salvas neste navegador e as gravadas nas pastas
    Clientes\<cliente>\<número>\dados_proforma.json. Filtra por número ou nome/código do importador. */
-let proformasPasta = new Map(), invoicesPasta = new Map(), packingsPasta = new Map(), pastasLidas = false;
+let proformasPasta = new Map(), invoicesPasta = new Map(), packingsPasta = new Map(), pastasLidas = false, lendoDocs = false;
 async function lerProformasDasPastas(raiz){
+  // versão online: lista tudo de uma vez pelo banco (rápido; se o banco falhar, cai na leitura das pastas)
+  if(window.PONTE && PONTE.documentosSalvos){
+    try{
+      const r = await PONTE.documentosSalvos();
+      proformasPasta = r.proformas; invoicesPasta = r.invoices; packingsPasta = r.packings; pastasLidas = true;
+      return;
+    }catch(e){ console.warn("documentos salvos pelo banco:", e); }
+  }
   const m = new Map(), mi = new Map(), mp = new Map();
   try{
     const cl = await raiz.getDirectoryHandle("Clientes");
@@ -1775,7 +1783,14 @@ function listaProformas(){
 async function abrirSalvas(){
   const inp = document.getElementById("buscaPf"); inp.value = "";
   desenharSalvas(); dlgOpen.showModal(); inp.focus();
-  if(!pastasLidas){ try{ await lerProformasDasPastas(await obterPasta(false)); desenharSalvas(); }catch(e){} }
+  await atualizarDocsSalvos(desenharSalvas);
+}
+// lê os documentos salvos (online: sempre de novo, para ver o que outro usuário salvou; no PC: uma vez)
+async function atualizarDocsSalvos(redesenhar){
+  if(pastasLidas && !window.PONTE) return;
+  lendoDocs = true; redesenhar();
+  try{ await lerProformasDasPastas(await obterPasta(false)); }catch(e){ console.warn("ler documentos salvos:", e); }
+  lendoDocs = false; redesenhar();
 }
 async function incluirPastas(){
   try{ await lerProformasDasPastas(await obterPasta(true)); desenharSalvas(); toast(`${proformasPasta.size} proforma(s) encontrada(s) nas pastas dos clientes.`); }
@@ -1794,7 +1809,7 @@ function desenharSalvas(){
     return ma ? -1 : mb ? 1 : b.numero.localeCompare(a.numero);
   });
   document.getElementById("pfInfo").innerHTML = `<span>${q ? `${pfFiltradas.length} de ${todas.length}` : todas.length} proforma(s)${q ? " encontrada(s)" : ""} · Enter abre a primeira da lista.</span>` +
-    (pastasLidas ? `<span>Pastas dos clientes incluídas.</span>` : `<button class="btn sm" onclick="incluirPastas()">Incluir proformas das pastas dos clientes</button>`);
+    (lendoDocs ? `<span>⏳ Carregando proformas salvas…</span>` : pastasLidas ? `<span>${window.PONTE ? "Proformas salvas no sistema incluídas." : "Pastas dos clientes incluídas."}</span>` : `<button class="btn sm" onclick="incluirPastas()">Incluir proformas das pastas dos clientes</button>`);
   const tot = d => totalPf(d);
   document.getElementById("savedList").innerHTML = pfFiltradas.length ? pfFiltradas.slice(0, 200).map((p, i) => {
     const d = p.dados, k = esc(p.numero).replace(/'/g, "\\'");
@@ -1803,7 +1818,7 @@ function desenharSalvas(){
       ${p.pasta ? ` · <span title="${esc(p.pasta)}">📁 pasta do cliente</span>` : ""}${p.nav ? " · salva no navegador" : ""}</div></div>
       <button class="btn sm${i === 0 && q ? " pri" : ""}" onclick="carregar('${k}')">Abrir</button><button class="btn sm" onclick="duplicar('${k}')">Duplicar</button>
       ${p.nav ? `<button class="btn sm" onclick="excluirSalva('${k}')" title="Remove só a cópia do navegador">Excluir</button>` : ""}</div>`; }).join("")
-    : `<p class="empty">${q ? "Nenhuma proforma encontrada para essa busca." : "Nenhuma proforma salva ainda."}</p>`;
+    : `<p class="empty">${lendoDocs ? "Carregando proformas salvas…" : q ? "Nenhuma proforma encontrada para essa busca." : "Nenhuma proforma salva ainda."}</p>`;
 }
 document.getElementById("buscaPf").addEventListener("input", desenharSalvas);
 document.getElementById("buscaPf").addEventListener("keydown", e => { if(e.key === "Enter" && pfFiltradas[0]){ e.preventDefault(); carregar(pfFiltradas[0].numero); } });
@@ -2140,7 +2155,7 @@ async function abrirGerarInvoice(){ alvoGer = "inv"; document.getElementById("ge
 async function abrirSeletorPf(){
   const i = document.getElementById("buscaInvPf"); i.value = "";
   desenharInvPf(); dlgGerInv.showModal(); i.focus();
-  if(!pastasLidas){ try{ await lerProformasDasPastas(await obterPasta(false)); desenharInvPf(); }catch(e){} }
+  await atualizarDocsSalvos(desenharInvPf);
 }
 function listaParaInvoice(){
   const l = listaProformas();
@@ -2156,14 +2171,14 @@ function desenharInvPf(){
   const q = norm(document.getElementById("buscaInvPf").value).trim(), qs = q.split(/\s+/).filter(Boolean), todas = listaParaInvoice();
   invPfFiltradas = todas.filter(p => { const alvo = norm([p.numero, p.numero.replace(/\//g, "-"), p.dados.cliente && p.dados.cliente.empresa, p.dados.cliente && p.dados.cliente.cod].join(" ")); return qs.every(w => alvo.includes(w)); })
     .sort((a, b) => { const ma = a.numero.match(RE_NUM), mb = b.numero.match(RE_NUM); if(ma && mb) return (mb[3] + mb[2].padStart(6, "0")).localeCompare(ma[3] + ma[2].padStart(6, "0")); return b.numero.localeCompare(a.numero); });
-  document.getElementById("invPfInfo").innerHTML = `<span>${invPfFiltradas.length} proforma(s) · Enter escolhe a primeira.</span>` + (pastasLidas ? "" : `<button class="btn sm" onclick="incluirPastas().then(desenharInvPf)">Incluir proformas das pastas dos clientes</button>`);
+  document.getElementById("invPfInfo").innerHTML = `<span>${invPfFiltradas.length} proforma(s) · Enter escolhe a primeira.</span>` + (lendoDocs ? `<span>⏳ Carregando documentos salvos…</span>` : pastasLidas ? "" : `<button class="btn sm" onclick="incluirPastas().then(desenharInvPf)">Incluir proformas das pastas dos clientes</button>`);
   const tot = d => totalPf(d);
   document.getElementById("invPfList").innerHTML = invPfFiltradas.length ? invPfFiltradas.slice(0, 200).map((p, i) => { const d = p.dados, k = esc(p.numero).replace(/'/g, "\\'"), exI = invoiceExistente(p.numero), exP = packingExistente(p.numero);
     const ex = alvoGer === "pack" ? exP : exI, doc = alvoGer === "pack" ? "packing list" : "invoice";
     return `<div class="saved-row"><div><b>${hl(p.numero, q)}</b> – ${hl((d.cliente && d.cliente.empresa) || "(sem cliente)", q)}
       <div class="hint" style="margin:0">${dataBR(d.pf && d.pf.fecha)} · ${(d.itens || []).length} itens · US$ ${fmt(tot(d))}${p.tela ? " · aberta na tela" : ""}${exI ? ' · <b style="color:#1e6b38">invoice criada</b>' : ""}${exP ? ' · <b style="color:#1e6b38">packing criado</b>' : ""}</div></div>
       <button class="btn sm${i === 0 && q ? " pri" : ""}" onclick="escolherPf('${k}')">${ex ? "Abrir " + doc : "Gerar " + doc}</button></div>`; }).join("")
-    : `<p class="empty">${q ? "Nenhuma proforma encontrada." : "Nenhuma proforma salva ainda. Gere/salve uma proforma primeiro."}</p>`;
+    : `<p class="empty">${lendoDocs ? "Carregando documentos salvos…" : q ? "Nenhuma proforma encontrada." : "Nenhuma proforma salva ainda. Gere/salve uma proforma primeiro."}</p>`;
 }
 document.getElementById("buscaInvPf").addEventListener("input", desenharInvPf);
 document.getElementById("buscaInvPf").addEventListener("keydown", e => { if(e.key === "Enter" && invPfFiltradas[0]){ e.preventDefault(); escolherPf(invPfFiltradas[0].numero); } });
