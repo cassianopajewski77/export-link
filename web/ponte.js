@@ -109,6 +109,29 @@ async function criarPasta(rel){
 }
 window.PONTE.storage = {listar, info, ler, salvar, criarPasta};
 
+/* ---------- documentos salvos (para "Abrir", "Gerar invoice" e "Gerar packing list") ----------
+   Uma consulta só na tabela "documentos" (já separada por empresa) em vez de abrir pasta por pasta
+   no Storage, que demorava e, se uma pasta falhasse, deixava a lista vazia. Todo "Salvar" grava
+   o .json na pasta do cliente E nesta tabela, então ela tem tudo (inclusive o que veio da carga inicial). */
+async function documentosSalvos(){
+  const linhas = await todas("documentos", "tipo,numero,dados,atualizado_em", q => q.in("tipo", ["proforma", "invoice", "packing"]));
+  const out = {proformas: new Map(), invoices: new Map(), packings: new Map()}, pasta = "Export Link (online)";
+  for(const r of linhas){
+    const d = r.dados;
+    if(!d || typeof d !== "object") continue;
+    if(r.tipo === "proforma"){
+      if(!d.pf) continue;
+      const n = d.pf.numero || r.numero;
+      out.proformas.set(n, {...d, pf: {...d.pf, numero: n}, _gerado: d._gerado || r.atualizado_em, _pasta: pasta});
+    } else {
+      const n = d.proforma || d.numero || r.numero;
+      (r.tipo === "invoice" ? out.invoices : out.packings).set(n, {...d, _pasta: pasta});
+    }
+  }
+  return out;
+}
+window.PONTE.documentosSalvos = documentosSalvos;
+
 /* ---------- espelho no banco do que é gravado ---------- */
 let codsBase = new Set(), codsTabela = new Set(), origemCli = new Map();
 const lerArrayJs = txt => { const i = txt.indexOf("["), f = txt.lastIndexOf("]"); return i >= 0 && f > i ? JSON.parse(txt.slice(i, f + 1)) : []; };
