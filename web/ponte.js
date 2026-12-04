@@ -273,6 +273,38 @@ function importarPasta(){
 }
 window.PONTE.importarPasta = importarPasta;
 
+/* ---------- atualizar a tabela de preço (botão "Atualizar preços" da aba Lista de preço) ----------
+   Grava uma tabela nova (as antigas ficam guardadas como histórico) e só no fim troca a vigente.
+   linhas = [{cod, descricao, um, preco_fcl, ncm, origem}] na ordem da planilha. */
+async function trocarTabelaPreco(nome, arquivo, linhas, progresso){
+  if(!["admin", "usuario"].includes(SESSAO && SESSAO.papel)) throw new Error("seu usuário é só de consulta e não pode alterar a tabela de preço");
+  if(!linhas.length) throw new Error("a planilha não tem nenhum produto com código");
+  const {data: nova, error: e1} = await sb.from("tabelas_preco").insert({nome, arquivo, vigente: false, importado_por: SESSAO.email}).select("id").single();
+  if(e1) throw new Error("tabela: " + e1.message);
+  const apagarNova = () => sb.from("tabelas_preco").delete().eq("id", nova.id);
+  try{
+    const passo = 500;
+    for(let i = 0; i < linhas.length; i += passo){
+      const lote = linhas.slice(i, i + passo).map((l, j) => ({tabela_id: nova.id, linha: i + j + 1, cod: l.cod, descricao: l.descricao || null, um: l.um || null,
+        preco_fcl: l.preco_fcl == null ? null : l.preco_fcl, ncm: l.ncm || null, origem: l.origem || null}));
+      const {error} = await sb.from("precos").insert(lote);
+      if(error) throw new Error("preços: " + error.message);
+      if(progresso) progresso(Math.min(i + passo, linhas.length), linhas.length);
+    }
+    const antigas = await todas("tabelas_preco", "id", q => q.eq("vigente", true));
+    const {error: e2} = await sb.from("tabelas_preco").update({vigente: false}).eq("vigente", true);
+    if(e2) throw new Error("desmarcar a tabela antiga: " + e2.message);
+    const {error: e3} = await sb.from("tabelas_preco").update({vigente: true, importado_em: new Date().toISOString()}).eq("id", nova.id);
+    if(e3){
+      for(const a of antigas) await sb.from("tabelas_preco").update({vigente: true}).eq("id", a.id);   // volta a antiga
+      throw new Error("ativar a tabela nova: " + e3.message);
+    }
+  }catch(e){ await apagarNova(); throw e; }
+  return nova.id;
+}
+window.PONTE.trocarTabelaPreco = trocarTabelaPreco;
+window.PONTE.podeGravar = () => ["admin", "usuario"].includes(SESSAO && SESSAO.papel);
+
 /* ---------- carga dos dados do banco no formato dos arquivos .js do PC ---------- */
 async function carregarDados(){
   const [clientes, produtos, tabelas, emb, docs] = await Promise.all([
