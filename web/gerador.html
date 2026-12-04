@@ -209,6 +209,19 @@ input:focus,select:focus,textarea:focus{outline:2px solid #9FD9C0;border-color:v
 table.items th.fp-prop{background:var(--verde)}
 table.items td.fp-prop{box-shadow:inset 2px 0 0 var(--verde),inset -2px 0 0 var(--verde)}
 .addbar .addimp{border-color:var(--navy);color:var(--navy)}
+/* ---- LISTA DE PREÇO (consulta rápida) ---- */
+#lpBusca{font-size:20px;padding:12px 14px}
+#lpInfo{font-size:13px;color:var(--muted);margin:8px 0 4px;display:flex;gap:12px;flex-wrap:wrap;align-items:center}
+#lpLista table{width:100%;border-collapse:collapse}
+#lpLista th{text-align:left;font-size:12px;color:var(--muted);font-weight:600;padding:6px 8px;border-bottom:2px solid var(--line);position:sticky;top:0;background:#fff}
+#lpLista td{padding:7px 8px;border-bottom:1px solid var(--line);vertical-align:middle}
+#lpLista tr:hover td{background:#f3faf6}
+#lpLista .lp-cod{font-family:Consolas,monospace;font-weight:700;white-space:nowrap}
+#lpLista .lp-preco{font-size:18px;font-weight:700;color:var(--navy);white-space:nowrap;text-align:right}
+#lpLista .lp-preco small{font-size:11px;color:var(--muted);font-weight:400}
+#lpLista .lp-foto{width:56px;height:40px;object-fit:cover;border-radius:4px;display:block}
+#lpLista .lp-sub{font-size:12px;color:var(--muted)}
+#lpLista mark{background:#fff1a8;padding:0}
 </style>
 </head>
 <body>
@@ -234,6 +247,7 @@ table.items td.fp-prop{box-shadow:inset 2px 0 0 var(--verde),inset -2px 0 0 var(
   <button class="modo" data-modo="inv" onclick="mudarModo('inv')">Invoice</button>
   <button class="modo" data-modo="pack" onclick="mudarModo('pack')">Packing List</button>
   <button class="modo" data-modo="preco" onclick="mudarModo('preco')">Formação de Preço</button>
+  <button class="modo" data-modo="lista" onclick="mudarModo('lista')">Lista de preço</button>
 </nav>
 
 <main id="pfMain">
@@ -510,6 +524,15 @@ table.items td.fp-prop{box-shadow:inset 2px 0 0 var(--verde),inset -2px 0 0 var(
 </main>
 
 <!-- ===================== FORMAÇÃO DE PREÇO ===================== -->
+<main id="listaMain" style="display:none">
+  <section class="card">
+    <h2>Lista de preço</h2>
+    <input class="search" id="lpBusca" placeholder="Digite o código ou o nome do produto…" autocomplete="off">
+    <div id="lpInfo"></div>
+    <div id="lpLista"></div>
+  </section>
+</main>
+
 <main id="precoMain" style="display:none">
   <section class="card">
     <div class="inv-bar">
@@ -2143,9 +2166,11 @@ function mudarModo(m){
   document.getElementById("invMain").style.display = m === "inv" ? "" : "none";
   document.getElementById("packMain").style.display = m === "pack" ? "" : "none";
   document.getElementById("precoMain").style.display = m === "preco" ? "" : "none";
+  document.getElementById("listaMain").style.display = m === "lista" ? "" : "none";
   if(m === "inv") renderInvTudo();
   if(m === "pack") renderPackTudo();
   if(m === "preco") fpRender();   // FORMAÇÃO DE PREÇO (script próprio no fim do arquivo)
+  if(m === "lista") lpAbrir();    // LISTA DE PREÇO (script próprio no fim do arquivo)
   window.scrollTo(0, 0);
 }
 // ---- escolher a proforma (mesmo diálogo para invoice e packing list) ----
@@ -4056,6 +4081,77 @@ async function fpGerarExcel(){
   }
   fpBaixar(buf, nome); toast(`Excel baixado (${nome}). Sem permissão para gravar na pasta do gerador.`);
 }
+</script>
+<script>
+/* =====================================================================
+   LISTA DE PREÇO: consulta rápida da tabela de preço vigente (PROD = tabela + cadastrados).
+   Só leitura. Busca por código ou nome enquanto digita; botão copia a linha para mandar ao cliente.
+   ===================================================================== */
+const LP_MAX = 200;
+let lpFiltrados = [];
+const lpPreco = v => v == null || v === "" || isNaN(+v) ? "" : (+v).toLocaleString("es-ES", {minimumFractionDigits:2, maximumFractionDigits:4, useGrouping:"always"});
+function lpEmb(cod){
+  const e = (window.EMBALAGENS || {})[String(cod).toUpperCase()];
+  return e && e.porEmb ? `${fmtQ(e.porEmb)} por ${e.tipo ? e.tipo.toLowerCase() : "embalagem"}` : "";
+}
+function lpMarcar(txt, ws){
+  txt = String(txt || "");
+  const n = norm(txt);
+  // a marcação compara sem acento; se a normalização mudar o tamanho do texto, não marca
+  if(!ws.length || n.length !== txt.length) return esc(txt);
+  const marcas = new Array(txt.length).fill(false);
+  ws.forEach(w => { let i = n.indexOf(w); while(i >= 0){ for(let k = i; k < i + w.length; k++) marcas[k] = true; i = n.indexOf(w, i + w.length); } });
+  let out = "", dentro = false;
+  for(let i = 0; i < txt.length; i++){
+    if(marcas[i] !== dentro){ out += marcas[i] ? "<mark>" : "</mark>"; dentro = marcas[i]; }
+    out += esc(txt[i]);
+  }
+  return out + (dentro ? "</mark>" : "");
+}
+function lpFiltrar(q){
+  const ws = norm(q).trim().split(/\s+/).filter(Boolean);
+  if(!ws.length) return {ws, lista: PROD.slice()};
+  const q1 = ws.join("");
+  const lista = PROD.filter(p => { const t = norm(p.cod + " " + p.desc); return ws.every(w => t.includes(w)); });
+  // código exato primeiro, depois código que começa com o texto, depois o resto (ordem da tabela)
+  const peso = p => { const c = norm(String(p.cod)); return c === q1 ? 0 : c.startsWith(q1) ? 1 : c.includes(q1) ? 2 : 3; };
+  return {ws, lista: lista.map((p, i) => [peso(p), i, p]).sort((a, b) => a[0] - b[0] || a[1] - b[1]).map(x => x[2])};
+}
+function lpDesenhar(){
+  const q = document.getElementById("lpBusca").value, {ws, lista} = lpFiltrar(q);
+  lpFiltrados = lista;
+  const l = lista.slice(0, LP_MAX), nTab = PROD.filter(p => !p._cad).length;
+  document.getElementById("lpInfo").innerHTML =
+    `<span>${nTab} produto(s) na tabela de preço, atualizada em <b>${esc(D.atualizado || "—")}</b>. Preços FCL em USD.</span>` +
+    `<span>${lista.length > l.length ? `Mostrando ${l.length} de ${lista.length}. Digite mais para filtrar.` : `${lista.length} encontrado(s).`}</span>` +
+    (l.length > 1 && ws.length ? `<button class="btn sm" onclick="lpCopiarTodos()" title="Copia código, descrição e preço de todos os produtos da busca">📋 Copiar todos (${l.length})</button>` : "");
+  document.getElementById("lpLista").innerHTML = l.length ? `<table><thead><tr><th>Foto</th><th>Código</th><th>Descrição</th><th>Unidade</th><th style="text-align:right">Preço (USD)</th><th></th></tr></thead><tbody>` +
+    l.map((p, i) => { const f = fotoDe(p.cod), emb = lpEmb(p.cod), pr = lpPreco(p.preco);
+      const sub = [p._cad ? "Cadastrado manualmente" : "", emb, p.ncm ? "NCM " + fmtNcm(p.ncm) : ""].filter(Boolean).map(esc).join(" · ");
+      return `<tr>
+      <td>${f ? `<img class="lp-foto" src="${f}" loading="lazy" alt="">` : ""}</td>
+      <td class="lp-cod">${lpMarcar(p.cod, ws)}</td>
+      <td>${lpMarcar(p.desc, ws)}${sub ? `<div class="lp-sub">${sub}</div>` : ""}</td>
+      <td>${esc(p.um || "")}</td>
+      <td class="lp-preco">${pr ? `${pr} <small>/ ${esc(p.um || "un")}</small>` : `<small>sem preço</small>`}</td>
+      <td><button class="btn sm" onclick="lpCopiar(${i})" title="Copia código, descrição e preço">📋 Copiar</button></td></tr>`; }).join("") + "</tbody></table>"
+    : `<p class="empty">Nenhum produto encontrado para “${esc(q)}”.</p>`;
+}
+const lpTexto = p => `${p.cod} - ${p.desc}: USD ${lpPreco(p.preco) || "-"}${p.um ? " / " + p.um : ""}`;
+async function lpCopiarTexto(t, msg){
+  try{ await navigator.clipboard.writeText(t); }
+  catch(e){ const a = document.createElement("textarea"); a.value = t; document.body.appendChild(a); a.select(); document.execCommand("copy"); a.remove(); }
+  toast(msg);
+}
+function lpCopiar(i){ const p = lpFiltrados[i]; if(p) lpCopiarTexto(lpTexto(p), `Copiado: ${p.cod}`); }
+function lpCopiarTodos(){ const l = lpFiltrados.slice(0, LP_MAX); lpCopiarTexto(l.map(lpTexto).join("\n"), `${l.length} produto(s) copiado(s)`); }
+function lpAbrir(){ lpDesenhar(); const i = document.getElementById("lpBusca"); i.focus(); i.select(); }
+let lpTimer;
+document.getElementById("lpBusca").addEventListener("input", () => { clearTimeout(lpTimer); lpTimer = setTimeout(lpDesenhar, 60); });
+document.getElementById("lpBusca").addEventListener("keydown", e => {
+  if(e.key === "Escape"){ e.target.value = ""; lpDesenhar(); }
+  if(e.key === "Enter" && lpFiltrados.length === 1) lpCopiar(0);
+});
 </script>
 </body>
 </html>
