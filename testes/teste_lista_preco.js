@@ -5,6 +5,8 @@
 const {chromium} = require("playwright");
 const http = require("http"), fs = require("fs"), path = require("path");
 const WEB = path.join(__dirname, "..", "web");
+// abre o menu do topo que tem o item e clica no item
+const menuItem = async (pg, sel) => { await pg.click(`header.top .menu:has(${sel}) > .menu-bt`); await pg.click(`header.top ${sel}`); };
 const falhas = []; const confere = (cond, msg) => { console.log((cond ? "OK   " : "FALHA") + " " + msg); if(!cond) falhas.push(msg); };
 
 const K = "4b415a49-0000-4000-8000-000000000001", B = "b0b0b0b0-0000-4000-8000-000000000002";
@@ -46,7 +48,7 @@ async function entrar(nav, base, email){
   await pg.evaluate(e => { localStorage.setItem("fake_sess", JSON.stringify({user: {email: e}})); localStorage.setItem("el_ultima_atividade", String(Date.now())); }, email);
   await pg.goto(base + "/gerador.html");
   await pg.waitForFunction(() => document.querySelector(".ponte-user"), null, {timeout: 20000});
-  await pg.click('nav.modos [data-modo="lista"]');
+  await menuItem(pg, '[data-modo-menu=\"lista\"]');
   return {ctx, pg, erros};
 }
 const linhas = pg => pg.$$eval("#lpLista tbody tr", trs => trs.map(tr => ({cod: tr.querySelector(".lp-cod").textContent, preco: tr.querySelector(".lp-preco").textContent.trim(), sub: (tr.querySelector(".lp-sub") || {}).textContent || ""})));

@@ -7,6 +7,8 @@ const {chromium} = require("playwright");
 const http = require("http"), fs = require("fs"), path = require("path");
 const WEB = path.join(__dirname, "..", "web");
 const semente = JSON.parse(fs.readFileSync(process.env.SEMENTE, "utf8"));
+// abre o menu do topo que tem o item e clica no item
+const menuItem = async (pg, sel) => { await pg.click(`header.top .menu:has(${sel}) > .menu-bt`); await pg.click(`header.top ${sel}`); };
 const falhas = []; const confere = (cond, msg) => { console.log((cond ? "OK   " : "FALHA") + " " + msg); if(!cond) falhas.push(msg); };
 
 const srv = http.createServer((req, res) => {
@@ -95,7 +97,7 @@ const srv = http.createServer((req, res) => {
   confere(await pg.evaluate(() => FAKE_DB.tabelas.empresas[0].contas.length === 2), "segunda conta bancária gravada");
 
   // 7) janela Arquivos abre e lista as pastas
-  await pg.click('.ponte-user [data-p="arq"]');
+  await menuItem(pg, '[data-p="arq"]');
   await pg.waitForFunction(() => /007700 - SCA SACI/.test(document.getElementById("paLista").textContent));
   confere(true, "janela Arquivos lista as pastas dos clientes");
   await pg.screenshot({path: path.join(__dirname, "saida", "gerador-online.png")});
@@ -104,17 +106,17 @@ const srv = http.createServer((req, res) => {
 
   // 8) migrar os arquivos antigos para a pasta da empresa
   const KZ = "4b415a49-0000-4000-8000-000000000001";
-  await Promise.all([pg.waitForNavigation({timeout:30000}), pg.click('.ponte-user [data-p="mig"]')]);
+  await Promise.all([pg.waitForNavigation({timeout:30000}), menuItem(pg, '[data-p="mig"]')]);
   await pg.waitForFunction(() => document.querySelector(".ponte-user"), null, {timeout:20000});
   const mig = await pg.evaluate(() => ({chaves: Object.keys(FAKE_DB.storage.arquivos), arqs: FAKE_DB.tabelas.arquivos, leg: FAKE_DB.tabelas.empresas[0].storage_legado}));
   confere(mig.chaves.length > 0 && mig.chaves.every(k => k.startsWith(KZ + "/")), "todos os arquivos movidos para a pasta da Kapazi");
   confere(mig.arqs.every(a => a.storage_path.startsWith(KZ + "/")), "tabela arquivos aponta para o caminho novo");
-  confere(mig.leg === false && !(await pg.$('.ponte-user [data-p="mig"]')), "migração concluída (botão some)");
+  confere(mig.leg === false && !(await pg.$('header.top [data-p="mig"]')), "migração concluída (botão some)");
   const achou2 = await pg.evaluate(async () => { pastasLidas = false; await lerProformasDasPastas(await obterPasta(false)); return proformasPasta.has("KZSS-004/26"); });
   confere(achou2, "depois da migração, Abrir proforma continua achando a KZSS-004/26");
 
   // 9) usuários: incluir um usuário de consulta
-  await pg.click('.ponte-user [data-p="usu"]');
+  await menuItem(pg, '[data-p="usu"]');
   await pg.waitForSelector("#nuEmail");
   await pg.fill("#nuEmail", "Leitor@Kapazi.com.br"); await pg.selectOption("#nuPapel", "consulta"); await pg.click("#nuAdd");
   await pg.waitForFunction(() => /Leitor@kapazi|leitor@kapazi/.test(document.querySelector("#empUsuarios .emp-tab").textContent));
@@ -123,7 +125,7 @@ const srv = http.createServer((req, res) => {
   await pg.evaluate(() => document.getElementById("empUsuarios").close());
 
   // 10) plataforma: criar outra exportadora e entrar nela
-  await pg.click('.ponte-user [data-p="emp"]');
+  await menuItem(pg, '[data-p="emp"]');
   await pg.waitForSelector("#neNome");
   await pg.fill("#neNome", "Exportadora Teste"); await pg.fill("#neEmail", "admin@teste.com"); await pg.fill("#nePref", "et"); await pg.click("#neCriar");
   await pg.waitForFunction(() => /Exportadora Teste/.test(document.querySelector("#empEmpresas .emp-tab").textContent));
@@ -141,7 +143,7 @@ const srv = http.createServer((req, res) => {
   await pg.fill("#email", "admin@teste.com"); await pg.fill("#senha", "certa"); await pg.click("#btn");
   await pg.waitForURL(/gerador\.html/);
   await pg.waitForFunction(() => document.querySelector(".ponte-user"), null, {timeout:20000});
-  confere(!(await pg.$('.ponte-user [data-p="emp"]')) && !!(await pg.$('.ponte-user [data-p="usu"]')), "admin da empresa vê Usuários mas não Empresas");
+  confere(!(await pg.$('header.top [data-p="emp"]')) && !!(await pg.$('header.top [data-p="usu"]')), "admin da empresa vê Usuários mas não Empresas");
   await pg.evaluate(() => abrirConfig());
   await pg.fill('#empCadastro [data-e="razao_social"]', "EXPORTADORA TESTE LTDA");
   await pg.fill('#empCadastro [data-e="cnpj"]', "11.111.111/0001-11");

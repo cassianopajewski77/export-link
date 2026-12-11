@@ -273,6 +273,38 @@ function importarPasta(){
 }
 window.PONTE.importarPasta = importarPasta;
 
+/* ---------- atualizar a tabela de preço (botão "Atualizar preços" da aba Lista de preço) ----------
+   Grava uma tabela nova (as antigas ficam guardadas como histórico) e só no fim troca a vigente.
+   linhas = [{cod, descricao, um, preco_fcl, ncm, origem}] na ordem da planilha. */
+async function trocarTabelaPreco(nome, arquivo, linhas, progresso){
+  if(!["admin", "usuario"].includes(SESSAO && SESSAO.papel)) throw new Error("seu usuário é só de consulta e não pode alterar a tabela de preço");
+  if(!linhas.length) throw new Error("a planilha não tem nenhum produto com código");
+  const {data: nova, error: e1} = await sb.from("tabelas_preco").insert({nome, arquivo, vigente: false, importado_por: SESSAO.email}).select("id").single();
+  if(e1) throw new Error("tabela: " + e1.message);
+  const apagarNova = () => sb.from("tabelas_preco").delete().eq("id", nova.id);
+  try{
+    const passo = 500;
+    for(let i = 0; i < linhas.length; i += passo){
+      const lote = linhas.slice(i, i + passo).map((l, j) => ({tabela_id: nova.id, linha: i + j + 1, cod: l.cod, descricao: l.descricao || null, um: l.um || null,
+        preco_fcl: l.preco_fcl == null ? null : l.preco_fcl, ncm: l.ncm || null, origem: l.origem || null}));
+      const {error} = await sb.from("precos").insert(lote);
+      if(error) throw new Error("preços: " + error.message);
+      if(progresso) progresso(Math.min(i + passo, linhas.length), linhas.length);
+    }
+    const antigas = await todas("tabelas_preco", "id", q => q.eq("vigente", true));
+    const {error: e2} = await sb.from("tabelas_preco").update({vigente: false}).eq("vigente", true);
+    if(e2) throw new Error("desmarcar a tabela antiga: " + e2.message);
+    const {error: e3} = await sb.from("tabelas_preco").update({vigente: true, importado_em: new Date().toISOString()}).eq("id", nova.id);
+    if(e3){
+      for(const a of antigas) await sb.from("tabelas_preco").update({vigente: true}).eq("id", a.id);   // volta a antiga
+      throw new Error("ativar a tabela nova: " + e3.message);
+    }
+  }catch(e){ await apagarNova(); throw e; }
+  return nova.id;
+}
+window.PONTE.trocarTabelaPreco = trocarTabelaPreco;
+window.PONTE.podeGravar = () => ["admin", "usuario"].includes(SESSAO && SESSAO.papel);
+
 /* ---------- carga dos dados do banco no formato dos arquivos .js do PC ---------- */
 async function carregarDados(){
   const [clientes, produtos, tabelas, emb, docs] = await Promise.all([
@@ -531,29 +563,33 @@ async function baixarBackup(){
 }
 window.PONTE.baixarBackup = baixarBackup;
 
-/* ---------- barra do usuário no topo ---------- */
+/* ---------- menus do topo: liga os itens da versão online ----------
+   Os itens ficam no menu do gerador.html (Documentos › Arquivos salvos; Ferramentas › Importar do PC,
+   Baixar backup, Migrar arquivos; menu do usuário › Usuários, Empresas, Sair) com data-p.
+   Aqui ligamos cada um e tiramos os que este usuário não pode usar. */
 function barraUsuario(email){
   const top = document.querySelector("header.top"); if(!top) return;
   const admin = SESSAO.papel === "admin", suporte = SESSAO.plataforma && SESSAO.empresa_id !== SESSAO.empresa_propria;
-  const box = document.createElement("span"); box.className = "ponte-user";
-  box.innerHTML = `<span class="ponte-empresa${suporte ? " suporte" : ""}" title="${suporte ? "Você está dando suporte nesta empresa" : "Empresa exportadora"}">${escH(EMPRESA.nome)}</span>
-    <button class="btn ghost" type="button" data-p="arq" title="Pastas dos clientes, PDFs, Excel e pedidos salvos no sistema online">Arquivos</button>
-    <button class="btn ghost" type="button" data-p="bkp" title="Baixa num arquivo .zip todos os documentos e arquivos desta empresa, para guardar (por exemplo no OneDrive)">Baixar backup</button>
-    <button class="btn ghost" type="button" data-p="imp" title="Envia a pasta Gerador de Proforma do PC (pastas dos clientes, base de fotos, SKUImagens, cadastros)">Importar do PC</button>
-    ${admin ? `<button class="btn ghost" type="button" data-p="usu" title="Quem usa o sistema nesta empresa">Usuários</button>` : ""}
-    ${SESSAO.plataforma ? `<button class="btn ghost" type="button" data-p="emp" title="Empresas exportadoras do Export Link (administração da plataforma)">Empresas</button>` : ""}
-    ${admin && EMPRESA.storage_legado ? `<button class="btn ghost" type="button" data-p="mig" title="Move os arquivos antigos para a pasta desta empresa (uma vez só)">Migrar arquivos</button>` : ""}
-    <span class="ponte-email" title="Usuário conectado · ${escH(PAPEIS[SESSAO.papel] || "")}">${escH(email)}</span>
-    <button class="btn ghost" type="button" data-p="sair">Sair</button>`;
-  top.appendChild(box);
-  const b = n => box.querySelector(`[data-p="${n}"]`);
-  b("arq").onclick = () => abrirArquivos("Clientes");
-  b("imp").onclick = importarPasta;
-  b("bkp").onclick = baixarBackup;
-  if(b("usu")) b("usu").onclick = () => window.EMPRESA_UI.usuarios();
-  if(b("emp")) b("emp").onclick = () => window.EMPRESA_UI.empresas();
-  if(b("mig")) b("mig").onclick = migrarArquivos;
-  b("sair").onclick = async () => { if(window.SESSAO_SEG) SESSAO_SEG.limpar(); await sb.auth.signOut(); location.replace("index.html"); };
+  const b = n => top.querySelector(`[data-p="${n}"]`);
+  const ligar = (n, pode, fn) => { const el = b(n); if(!el) return; if(pode) el.onclick = fn; else el.remove(); };
+  ligar("arq", true, () => abrirArquivos("Clientes"));
+  ligar("imp", true, importarPasta);
+  ligar("bkp", true, baixarBackup);
+  ligar("usu", admin, () => window.EMPRESA_UI.usuarios());
+  ligar("emp", SESSAO.plataforma, () => window.EMPRESA_UI.empresas());
+  ligar("mig", admin && EMPRESA.storage_legado, migrarArquivos);
+  ligar("sair", true, async () => { if(window.SESSAO_SEG) SESSAO_SEG.limpar(); await sb.auth.signOut(); location.replace("index.html"); });
+  // separadores que ficaram sobrando (sem item antes ou depois)
+  top.querySelectorAll(".menu-lista hr").forEach(hr => { const a = hr.previousElementSibling, d = hr.nextElementSibling; if(!a || !d || d.tagName === "HR") hr.remove(); });
+  // menu do usuário: "Nome · Empresa"
+  const mu = document.getElementById("menuUsuario"); if(!mu) return;
+  const local = String(email || "").split("@")[0].split(/[._-]/)[0] || "Usuário";
+  mu.querySelector("#usuNome").textContent = local.charAt(0).toUpperCase() + local.slice(1).toLowerCase();
+  const emp = mu.querySelector(".ponte-empresa"); emp.textContent = EMPRESA.nome;
+  if(suporte){ emp.classList.add("suporte"); mu.querySelector(".user-bt").title = "Você está dando suporte nesta empresa"; }
+  mu.querySelector("#usuEmail").textContent = email;
+  mu.querySelector("#usuPapel").textContent = (PAPEIS[SESSAO.papel] || "") + " · " + EMPRESA.nome + (suporte ? " (suporte)" : "");
+  mu.classList.add("ponte-user");
 }
 
 /* ---------- roda os scripts do gerador depois que os dados chegaram ---------- */
