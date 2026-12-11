@@ -20,6 +20,7 @@
   const plat = () => tabela("plataforma_admins").find(p => p.email === email());
   const empAtual = () => (plat() && plat().empresa_suporte) || (membro() && membro().empresa_id) || null;
   const papel = () => plat() ? "admin" : membro() ? membro().papel : null;
+  const IDENT = new Set(["tabelas_preco","precos"]);
   const COM_EMPRESA = new Set(["configuracoes","clientes","produtos","tabelas_preco","precos","embalagens","de_para","documentos","arquivos"]);
   const visivel = (nome, r) => nome === "empresas" ? (r.id === empAtual() || !!plat()) : nome === "membros" ? (r.email === email() || r.empresa_id === empAtual()) : !COM_EMPRESA.has(nome) || r.empresa_id === empAtual();
   const podeGravar = (nome, r) => nome === "empresas" ? (r.id === empAtual() && papel() === "admin") : nome === "membros" ? (r.empresa_id === empAtual() && papel() === "admin" && r.email !== email()) : r.empresa_id === empAtual() && ["admin","usuario"].includes(papel());
@@ -28,7 +29,7 @@
   function consulta(nome){
     const f = [], st = {op:"select", ordem:null, de:0, ate:1e9, single:false};
     const q = {
-      select(){ return q; },
+      select(){ if(st.op === "insert" || st.op === "upsert") st.devolve = true; return q; },
       eq(c, v){ f.push(r => r[c] === v); return q; },
       in(c, vs){ f.push(r => vs.includes(r[c])); return q; },
       order(c){ st.ordem = c; return q; },
@@ -46,19 +47,36 @@
       const t = tabela(nome);
       const comEmp = r => COM_EMPRESA.has(nome) && r.empresa_id == null ? {...r, empresa_id: empAtual()} : r;
       if(st.op === "upsert" || st.op === "insert"){
-        const on = st.op === "insert" ? ["email"] : st.on[0] ? st.on : chaves[nome];
+        const on = st.op === "insert" ? (IDENT.has(nome) ? ["id"] : ["email"]) : st.on[0] ? st.on : chaves[nome];
+        const gravadas = [];
+        if(DB.falhar && DB.falhar[nome]){ DB.falhar[nome]--; return erro("falha simulada em " + nome); }
         for(const r0 of st.rows){
-          const r = comEmp(r0);
+          let r = comEmp(r0);
+          if(IDENT.has(nome) && r.id == null) r = {...r, id: (DB.seq = (DB.seq || 1000) + 1)};   // "generated always as identity"
+          if(nome === "precos"){ const tp = tabela("tabelas_preco").find(x => x.id === r.tabela_id); r = {...r, empresa_id: tp ? tp.empresa_id : null}; }   // trigger preco_empresa
           if(!podeGravar(nome, r)) return erro(`new row violates row-level security policy for table "${nome}"`);
+          if(nome === "precos" && t.some(x => x.tabela_id === r.tabela_id && x.linha === r.linha)) return erro('duplicate key value violates unique constraint "precos_tabela_id_linha_key"');
           const i = t.findIndex(x => on.every(k => x[k] === r[k]));
           if(i >= 0 && st.op === "insert") return erro(`duplicate key value violates unique constraint "${nome}_pkey"`);
           if(i >= 0) t[i] = {...t[i], ...r}; else t.push({ativo:true, ...r});
+          gravadas.push(r);
         }
-        persistir(); return ok(null);
+        persistir();
+        if(st.devolve) return st.single ? (gravadas.length === 1 ? ok({...gravadas[0]}) : erro("JSON object requested, multiple (or no) rows returned")) : ok(gravadas.map(r => ({...r})));
+        return ok(null);
       }
       const alvo = t.filter(r => visivel(nome, r) && f.every(g => g(r)));
-      if(st.op === "update"){ alvo.filter(r => podeGravar(nome, r)).forEach(r => Object.assign(r, st.val)); persistir(); return ok(null); }
-      if(st.op === "delete"){ const tirar = new Set(alvo.filter(r => podeGravar(nome, r))); DB.tabelas[nome] = t.filter(r => !tirar.has(r)); persistir(); return ok(null); }
+      if(st.op === "update"){
+        const mudar = alvo.filter(r => podeGravar(nome, r));
+        // índice único tabelas_preco_uma_vigente (uma vigente por empresa)
+        if(nome === "tabelas_preco" && st.val.vigente === true && mudar.some(r => t.some(x => x !== r && x.vigente && x.empresa_id === r.empresa_id))) return erro('duplicate key value violates unique constraint "tabelas_preco_uma_vigente"');
+        mudar.forEach(r => Object.assign(r, st.val)); persistir(); return ok(null);
+      }
+      if(st.op === "delete"){
+        const tirar = new Set(alvo.filter(r => podeGravar(nome, r))); DB.tabelas[nome] = t.filter(r => !tirar.has(r));
+        if(nome === "tabelas_preco"){ const ids = new Set([...tirar].map(r => r.id)); DB.tabelas.precos = tabela("precos").filter(p => !ids.has(p.tabela_id)); }   // on delete cascade
+        persistir(); return ok(null);
+      }
       let rs = alvo;
       if(st.ordem) rs = rs.slice().sort((a, b) => a[st.ordem] < b[st.ordem] ? -1 : a[st.ordem] > b[st.ordem] ? 1 : 0);
       rs = rs.slice(st.de, st.ate + 1);
