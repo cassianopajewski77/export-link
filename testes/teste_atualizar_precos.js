@@ -8,6 +8,8 @@ const {chromium} = require("playwright");
 const http = require("http"), fs = require("fs"), path = require("path"), os = require("os");
 const LIBS = process.env.LIBS, ExcelJS = require(path.join(LIBS, "exceljs"));
 const WEB = path.join(__dirname, "..", "web");
+// abre o menu do topo que tem o item e clica no item
+const menuItem = async (pg, sel) => { await pg.click(`header.top .menu:has(${sel}) > .menu-bt`); await pg.click(`header.top ${sel}`); };
 const falhas = []; const confere = (cond, msg) => { console.log((cond ? "OK   " : "FALHA") + " " + msg); if(!cond) falhas.push(msg); };
 
 const K = "4b415a49-0000-4000-8000-000000000001", B = "b0b0b0b0-0000-4000-8000-000000000002";
@@ -68,7 +70,7 @@ async function entrar(nav, base, email, extra){
   await pg.evaluate(e => { localStorage.setItem("fake_sess", JSON.stringify({user: {email: e}})); localStorage.setItem("el_ultima_atividade", String(Date.now())); }, email);
   await pg.goto(base + "/gerador.html");
   await pg.waitForFunction(() => document.querySelector(".ponte-user"), null, {timeout: 20000});
-  await pg.click('nav.modos [data-modo="lista"]');
+  await menuItem(pg, '[data-modo-menu=\"lista\"]');
   return {ctx, pg, erros, alertas};
 }
 const resumo = pg => pg.$$eval("#atuCorpo table.items:first-of-type tr", trs => Object.fromEntries(trs.map(tr => [tr.cells[0].textContent.trim(), parseInt(tr.cells[1].textContent)])));
@@ -101,7 +103,7 @@ const tabelasDe = (pg, emp) => pg.evaluate(e => FAKE_DB.tabelas.tabelas_preco.fi
     confere(t.length === 2 && t.filter(x => x.vigente).length === 1 && t.find(x => x.vigente).nome === "TABELA DE PREÇO EXPORTAÇÃO 2027", `tabela nova vigente, antiga guardada (${JSON.stringify(t)})`);
     const ps = await s.pg.evaluate(id => FAKE_DB.tabelas.precos.filter(p => p.tabela_id === id), t.find(x => x.vigente).id);
     confere(ps.length === 5 && ps.every(p => p.empresa_id === K) && ps.find(p => p.cod === "X1603010").preco_fcl === 1234.5 && ps.find(p => p.cod === "160301").ncm === "39181000", "preços gravados (texto 1.234,50, código numérico, NCM só dígitos)");
-    await s.pg.click('nav.modos [data-modo="lista"]');
+    await menuItem(s.pg, '[data-modo-menu=\"lista\"]');
     await s.pg.fill("#lpBusca", "160301"); await s.pg.waitForTimeout(150);
     confere((await s.pg.textContent("#lpLista tbody tr .lp-preco")).startsWith("10,50"), "Lista de preço já mostra o preço novo depois de recarregar");
     confere((await tabelasDe(s.pg, B)).length === 1, "tabela da outra empresa não mudou");

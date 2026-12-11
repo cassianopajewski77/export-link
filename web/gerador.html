@@ -21,7 +21,7 @@
 body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.4 "Segoe UI",Arial,sans-serif}
 header.top{background:var(--navy);color:#fff;display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;padding:10px 20px;position:sticky;top:0;z-index:20}
 header.top img{height:34px}
-header.top h1{font-size:17px;margin:0;font-weight:600;flex:1}
+header.top h1{font-size:17px;margin:0;font-weight:600}
 header.top h1.marca-app{display:flex;align-items:center;line-height:0}
 header.top img.logo-ed{height:58px;width:58px;margin:-6px 0}
 header.top .upd{font-size:12px;opacity:.75}
@@ -37,14 +37,39 @@ header.top .upd{font-size:12px;opacity:.75}
 .btn.ghost:hover{border-color:#fff}
 .btn.sm{padding:3px 8px;font-size:12px}
 main{max-width:1280px;margin:0 auto;padding:18px 20px 60px}
+/* menu principal em cascata (Arquivo, Documentos, Cadastros, Ferramentas) e menu do usuário */
+.menubar{display:flex;flex-wrap:wrap;gap:2px;margin-left:8px}
+.menu{position:relative}
+.menu-bt{border:0;background:transparent;color:#fff;font:inherit;font-weight:500;padding:7px 12px;border-radius:6px;cursor:pointer;white-space:nowrap}
+.menu-bt:hover,.menu.aberto>.menu-bt{background:rgba(255,255,255,.13)}
+.menu-bt .seta{font-size:11px;opacity:.8}
+.menu-lista{display:none;position:absolute;left:0;top:calc(100% + 6px);min-width:232px;background:#fff;color:var(--ink);border:1px solid var(--line);border-radius:10px;box-shadow:0 10px 30px rgba(4,18,67,.22);padding:6px;z-index:60}
+.menu-lista.dir{left:auto;right:0}
+.menu.aberto>.menu-lista{display:block}
+.menu-lista>button{display:flex;align-items:center;gap:10px;width:100%;border:0;background:transparent;font:inherit;color:var(--ink);text-align:left;padding:8px 10px;border-radius:6px;cursor:pointer;white-space:nowrap}
+.menu-lista>button:hover:not(:disabled),.menu-lista>button:focus-visible{background:#e8edf7;outline:0}
+.menu-lista>button:disabled{color:#a9adb9;cursor:default}
+.menu-lista>button:disabled i{opacity:.45}
+.menu-lista i{font-style:normal;width:20px;text-align:center}
+.menu-lista span{flex:1}
+.menu-lista kbd{font:12px "Segoe UI",Arial,sans-serif;color:var(--muted);margin-left:16px}
+.menu-lista hr{border:0;border-top:1px solid var(--line);margin:5px 4px}
+.menu-info{display:flex;flex-direction:column;gap:2px;padding:6px 10px 4px;max-width:300px}
+.menu-info b{font-size:13px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.menu-info small{color:var(--muted);font-size:12px;white-space:normal}
+header.top .auto-salvo{margin-left:auto;color:#c8cfe8;font-size:12px;white-space:nowrap}
+.btn.salvar-top{padding:7px 16px}
+.btn.salvar-top:disabled{opacity:.5;cursor:default}
+.user-bt{background:rgba(255,255,255,.1);padding:7px 14px}
+.user-bt .usu-emp{opacity:.85}
+.menu-usuario:not(.ponte-user) .usu-emp{display:none}
+@media (max-width:900px){ header.top .auto-salvo{display:none} .menubar{margin-left:0} .menu-usuario{margin-left:auto} }
 /* abas Proforma | Invoice */
 nav.modos{background:#0b1d5c;display:flex;gap:4px;padding:6px 20px 0}
 nav.modos .modo{border:0;background:transparent;color:#c8cfe8;padding:8px 18px;border-radius:8px 8px 0 0;cursor:pointer;font:inherit;font-weight:600}
 nav.modos .modo.on{background:var(--bg);color:var(--navy)}
-nav.modos .auto-salvo{margin-left:auto;align-self:center;color:#c8cfe8;font-size:12px;padding-bottom:6px;white-space:nowrap}
 .btn.inv-btn{background:#fff;color:var(--navy);border-color:#fff;font-weight:600}
 .btn.inv-btn:hover{background:#e8ebf7}
-body.modo-inv .so-pf{display:none}
 .inv-bar{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
 .inv-bar h2{margin:0;flex:1}
 .inv-tot{display:grid;grid-template-columns:repeat(auto-fill,minmax(170px,1fr));gap:10px 16px;margin-top:12px}
@@ -230,26 +255,70 @@ table.items td.fp-prop{box-shadow:inset 2px 0 0 var(--verde),inset -2px 0 0 var(
 <header class="top">
   <img class="logo-ed" src="logo/exportdocspro-256.png" alt="Export Docs Pro" title="Export Docs Pro – Gerador de Proforma, Invoice e Packing List">
   <h1 class="marca-app"><img id="logoTop" alt="Logo do exportador"></h1>
-  <span class="upd" id="upd"></span>
-  <button class="btn ghost so-pf" onclick="novaProforma()">Nova</button>
-  <button class="btn ghost so-pf" onclick="limparTudo()" title="Apaga cliente, dados da proforma e itens preenchidos">Limpar</button>
-  <button class="btn ghost so-pf" onclick="abrirSalvas()">Abrir</button>
-  <button class="btn ghost so-pf" onclick="salvar()">Salvar</button>
-  <button class="btn ghost" onclick="abrirClientes('novo')" title="Cadastrar cliente / ver clientes cadastrados">Clientes</button>
-  <button class="btn ghost" onclick="abrirCadastro()" title="Produtos da tabela de preço e cadastrados manualmente">Produtos</button>
-  <button class="btn ghost" onclick="abrirConfig()">Exportador</button>
-  <button class="btn ghost so-pf" onclick="imprimir()">PDF / Imprimir</button>
-  <button class="btn pri so-pf" onclick="exportarExcel()" title="Salva PDF da proforma (e da invoice/packing, se existirem) + um Excel com todos, na pasta do cliente">Gerar PDF + Excel</button>
-  <button class="btn pri" onclick="abrirGerarInvoice()" title="Cria a invoice a partir de uma proforma">Gerar Invoice</button>
-  <button class="btn pri" onclick="abrirGerarPacking()" title="Cria o packing list a partir da invoice (ou da proforma)">Gerar Packing List</button>
+  <!-- MENU PRINCIPAL: menus em cascata. Os itens de Arquivo agem na aba aberta (proforma, invoice, packing list ou formação de preço).
+       Itens com data-p são ligados pela ponte online (ponte.js), que tira os que o usuário não pode usar. -->
+  <nav class="menubar" id="menubar" aria-label="Menu principal">
+    <div class="menu">
+      <button class="menu-bt" type="button" aria-haspopup="true" aria-expanded="false">Arquivo <span class="seta">▾</span></button>
+      <div class="menu-lista" role="menu">
+        <button type="button" role="menuitem" data-acao="novo"><i>📄</i><span>Novo documento</span></button>
+        <button type="button" role="menuitem" data-acao="abrir"><i>📂</i><span>Abrir…</span></button>
+        <button type="button" role="menuitem" data-acao="salvar"><i>💾</i><span>Salvar</span><kbd>Ctrl+S</kbd></button>
+        <button type="button" role="menuitem" data-acao="limpar" title="Apaga cliente, dados da proforma e itens preenchidos"><i>🧹</i><span>Limpar</span></button>
+        <hr>
+        <button type="button" role="menuitem" data-acao="imprimir"><i>🖨️</i><span>PDF / Imprimir</span><kbd>Ctrl+P</kbd></button>
+        <button type="button" role="menuitem" data-acao="excel" title="Salva o PDF e o Excel na pasta do cliente"><i>📊</i><span>Gerar PDF + Excel</span></button>
+      </div>
+    </div>
+    <div class="menu">
+      <button class="menu-bt" type="button" aria-haspopup="true" aria-expanded="false">Documentos <span class="seta">▾</span></button>
+      <div class="menu-lista" role="menu">
+        <button type="button" role="menuitem" onclick="abrirGerarInvoice()" title="Cria a invoice a partir de uma proforma"><i>🧾</i><span>Gerar Invoice</span></button>
+        <button type="button" role="menuitem" onclick="abrirGerarPacking()" title="Cria o packing list a partir da invoice (ou da proforma)"><i>📦</i><span>Gerar Packing List</span></button>
+        <hr>
+        <button type="button" role="menuitem" data-p="arq" title="Pastas dos clientes, PDFs, Excel e pedidos salvos no sistema online"><i>🗂️</i><span>Arquivos salvos</span></button>
+      </div>
+    </div>
+    <div class="menu">
+      <button class="menu-bt" type="button" aria-haspopup="true" aria-expanded="false">Cadastros <span class="seta">▾</span></button>
+      <div class="menu-lista" role="menu">
+        <button type="button" role="menuitem" onclick="abrirClientes('novo')" title="Cadastrar cliente / ver clientes cadastrados"><i>👥</i><span>Clientes</span></button>
+        <button type="button" role="menuitem" onclick="abrirCadastro()" title="Produtos da tabela de preço e cadastrados manualmente"><i>🏷️</i><span>Produtos</span></button>
+        <button type="button" role="menuitem" onclick="abrirConfig()" title="Dados da empresa exportadora que saem nos documentos"><i>🏭</i><span>Exportador</span></button>
+        <hr>
+        <button type="button" role="menuitem" data-modo-menu="lista" onclick="mudarModo('lista')" title="Consulta rápida de preço por código ou nome"><i>💲</i><span>Lista de preço</span></button>
+      </div>
+    </div>
+    <div class="menu">
+      <button class="menu-bt" type="button" aria-haspopup="true" aria-expanded="false">Ferramentas <span class="seta">▾</span></button>
+      <div class="menu-lista" role="menu">
+        <button type="button" role="menuitem" data-p="imp" title="Envia a pasta Gerador de Proforma do PC (pastas dos clientes, base de fotos, SKUImagens, cadastros)"><i>⬆️</i><span>Importar do PC</span></button>
+        <button type="button" role="menuitem" data-p="bkp" title="Baixa num arquivo .zip todos os documentos e arquivos desta empresa, para guardar (por exemplo no OneDrive)"><i>💽</i><span>Baixar backup</span></button>
+        <button type="button" role="menuitem" data-acao="precos" title="Sobe a planilha Excel com a tabela de preço nova e troca a tabela atual"><i>🔄</i><span>Atualizar preços</span></button>
+        <button type="button" role="menuitem" data-p="mig" title="Move os arquivos antigos para a pasta desta empresa (uma vez só)"><i>📁</i><span>Migrar arquivos</span></button>
+      </div>
+    </div>
+  </nav>
+  <span id="autoSalvo" class="auto-salvo" title="Os documentos alterados são salvos sozinhos a cada 7 minutos">💾 Salvamento automático a cada 7 min</span>
+  <button class="btn pri salvar-top" type="button" data-acao="salvar" title="Salva o documento da aba aberta (Ctrl+S)">💾 Salvar</button>
+  <div class="menu menu-usuario" id="menuUsuario">
+    <button class="menu-bt user-bt" type="button" aria-haspopup="true" aria-expanded="false">👤 <span id="usuNome">Usuário</span><span class="usu-emp"> · <span class="ponte-empresa">…</span></span> <span class="seta">▾</span></button>
+    <div class="menu-lista dir" role="menu">
+      <div class="menu-info"><b class="ponte-email" id="usuEmail"></b><small id="usuPapel"></small><small class="upd" id="upd"></small></div>
+      <hr>
+      <button type="button" role="menuitem" data-p="usu" title="Quem usa o sistema nesta empresa"><i>👤</i><span>Usuários</span></button>
+      <button type="button" role="menuitem" data-p="emp" title="Empresas exportadoras do Export Link (administração da plataforma)"><i>🏢</i><span>Empresas</span></button>
+      <hr>
+      <button type="button" role="menuitem" data-p="sair"><i>🚪</i><span>Sair</span></button>
+    </div>
+  </div>
 </header>
 <nav class="modos">
   <button class="modo on" data-modo="pf" onclick="mudarModo('pf')">Proforma</button>
   <button class="modo" data-modo="inv" onclick="mudarModo('inv')">Invoice</button>
   <button class="modo" data-modo="pack" onclick="mudarModo('pack')">Packing List</button>
   <button class="modo" data-modo="preco" onclick="mudarModo('preco')">Formação de Preço</button>
-  <button class="modo" data-modo="lista" onclick="mudarModo('lista')">Lista de preço</button>
-  <span id="autoSalvo" class="auto-salvo" title="Os documentos alterados são salvos sozinhos a cada 7 minutos">💾 Salvamento automático a cada 7 min</span>
+  <button class="modo" data-modo="lista" onclick="mudarModo('lista')" hidden title="Aberta pelo menu Cadastros › Lista de preço">Lista de preço</button>
 </nav>
 
 <main id="pfMain">
@@ -2173,8 +2242,10 @@ async function planilhaProforma(wb, st){
 let inv = LS.get("inv_rascunho", null);
 const OBS_INV = "• Mercadería de origen brasileño.\n• Valores en dólares estadounidenses (USD).";
 function mudarModo(m){
-  document.body.classList.toggle("modo-inv", m !== "pf");   // esconde os botões só da proforma
+  document.body.classList.toggle("modo-inv", m !== "pf");
+  document.body.dataset.modo = m;   // o menu Arquivo e o botão Salvar agem na aba aberta
   document.querySelectorAll("nav.modos .modo").forEach(b => b.classList.toggle("on", b.dataset.modo === m));
+  document.querySelector('nav.modos [data-modo="lista"]').hidden = m !== "lista";   // a lista de preço abre pelo menu Cadastros
   document.getElementById("pfMain").style.display = m === "pf" ? "" : "none";
   document.getElementById("invMain").style.display = m === "inv" ? "" : "none";
   document.getElementById("packMain").style.display = m === "pack" ? "" : "none";
@@ -2184,6 +2255,7 @@ function mudarModo(m){
   if(m === "pack") renderPackTudo();
   if(m === "preco") fpRender();   // FORMAÇÃO DE PREÇO (script próprio no fim do arquivo)
   if(m === "lista") lpAbrir();    // LISTA DE PREÇO (script próprio no fim do arquivo)
+  if(typeof menuAtualizar === "function") menuAtualizar();
   window.scrollTo(0, 0);
 }
 // ---- escolher a proforma (mesmo diálogo para invoice e packing list) ----
@@ -4425,6 +4497,74 @@ async function atuConfirmar(){
   }
 }
 document.getElementById("atuArq").addEventListener("change", e => atuLerArquivo(e.target.files[0]));
+</script>
+<script>
+/* =====================================================================
+   MENU PRINCIPAL em cascata.
+   Clique abre/fecha; com um menu aberto, passar o mouse troca de menu; Esc ou clique fora fecha.
+   Arquivo (e o botão Salvar laranja) age no documento da aba aberta:
+   proforma, invoice, packing list ou simulação da Formação de Preço. O que não vale para a aba fica cinza.
+   Atalhos: Ctrl+S salva, Ctrl+P imprime (Ctrl+N e Ctrl+O o navegador não deixa usar).
+   ===================================================================== */
+const MENU_ACOES = {
+  novo:     {pf: () => novaProforma(), inv: () => abrirGerarInvoice(), pack: () => abrirGerarPacking(), preco: () => fpNova()},
+  abrir:    {pf: () => abrirSalvas(), inv: () => abrirGerarInvoice(), pack: () => abrirGerarPacking(), preco: () => fpAbrirSalvas()},
+  salvar:   {pf: () => salvar(), inv: () => salvarInvoice(true), pack: () => salvarPacking(true), preco: () => fpSalvar()},
+  limpar:   {pf: () => limparTudo()},
+  imprimir: {pf: () => imprimir(), inv: () => imprimirInvoice(), pack: () => imprimirPacking()},
+  excel:    {pf: () => exportarExcel(), inv: () => exportarInvoiceExcel(), pack: () => exportarPackingExcel(), preco: () => fpGerarExcel()},
+  precos:   {"*": () => { mudarModo("lista"); abrirAtualizarPrecos(); }}
+};
+const MENU_DICAS = {   // texto que aparece ao parar o mouse, conforme a aba
+  novo:   {pf: "Começa uma proforma nova", inv: "Escolhe a proforma para criar a invoice", pack: "Escolhe a proforma para criar o packing list", preco: "Começa uma simulação nova"},
+  abrir:  {pf: "Abre uma proforma salva", inv: "Escolhe a proforma da invoice", pack: "Escolhe a proforma do packing list", preco: "Abre uma simulação salva"},
+  salvar: {pf: "Salva a proforma", inv: "Salva a invoice", pack: "Salva o packing list", preco: "Salva a simulação"},
+  excel:  {preco: "Gera o Excel da simulação"}
+};
+const menuModo = () => document.body.dataset.modo || "pf";
+const menuAcao = a => MENU_ACOES[a] && (MENU_ACOES[a][menuModo()] || MENU_ACOES[a]["*"]);
+function menuAtualizar(){   // habilita/desabilita conforme a aba aberta
+  document.querySelectorAll("header.top [data-acao]").forEach(b => {
+    const a = b.dataset.acao; b.disabled = !menuAcao(a);
+    const d = MENU_DICAS[a] && MENU_DICAS[a][menuModo()]; if(d) b.title = d + (a === "salvar" ? " (Ctrl+S)" : "");
+  });
+  const ex = document.querySelector('header.top .menu-lista [data-acao="excel"] span');
+  if(ex) ex.textContent = menuModo() === "preco" ? "Gerar Excel" : "Gerar PDF + Excel";
+}
+function menuFechar(){ document.querySelectorAll("header.top .menu.aberto").forEach(m => { m.classList.remove("aberto"); m.querySelector(".menu-bt").setAttribute("aria-expanded", "false"); }); }
+function menuAbrir(m){
+  menuFechar(); menuAtualizar();
+  m.classList.add("aberto"); m.querySelector(".menu-bt").setAttribute("aria-expanded", "true");
+  // tela estreita (celular): se a lista passar da borda direita, alinha pela direita do botão
+  const l = m.querySelector(".menu-lista");
+  if(!l.classList.contains("dir")){ l.style.left = ""; l.style.right = ""; if(l.getBoundingClientRect().right > innerWidth - 4){ l.style.left = "auto"; l.style.right = "0"; } }
+}
+document.querySelectorAll("header.top .menu").forEach(m => {
+  const bt = m.querySelector(".menu-bt");
+  bt.addEventListener("click", e => { e.stopPropagation(); m.classList.contains("aberto") ? menuFechar() : menuAbrir(m); });
+  bt.addEventListener("mouseenter", () => { if(document.querySelector("header.top .menu.aberto") && !m.classList.contains("aberto")) menuAbrir(m); });
+  bt.addEventListener("keydown", e => { if(e.key === "ArrowDown"){ e.preventDefault(); menuAbrir(m); const i = m.querySelector(".menu-lista>button:not(:disabled)"); if(i) i.focus(); } });
+  m.querySelector(".menu-lista").addEventListener("keydown", e => {
+    if(e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
+    e.preventDefault();
+    const itens = [...m.querySelectorAll(".menu-lista>button:not(:disabled)")].filter(b => !b.hidden), i = itens.indexOf(document.activeElement);
+    const n = itens[(i + (e.key === "ArrowDown" ? 1 : itens.length - 1)) % itens.length]; if(n) n.focus();
+  });
+  // escolher um item fecha o menu (o item faz a sua ação pelo onclick próprio ou pelo data-acao)
+  m.querySelector(".menu-lista").addEventListener("click", e => { if(e.target.closest(".menu-lista>button")) menuFechar(); });
+});
+document.querySelectorAll("header.top [data-acao]").forEach(b => b.addEventListener("click", () => { const f = menuAcao(b.dataset.acao); if(f) f(); }));
+document.addEventListener("click", e => { if(!e.target.closest("header.top .menu")) menuFechar(); });
+document.addEventListener("keydown", e => {
+  if(e.key === "Escape" && document.querySelector("header.top .menu.aberto")){ const bt = document.querySelector("header.top .menu.aberto .menu-bt"); menuFechar(); if(bt) bt.focus(); return; }
+  if(!(e.ctrlKey || e.metaKey) || e.altKey || e.shiftKey) return;
+  const k = e.key.toLowerCase(), a = k === "s" ? "salvar" : k === "p" ? "imprimir" : "";
+  if(!a || document.querySelector("dialog[open]")) return;
+  const f = menuAcao(a); if(!f) return;
+  e.preventDefault(); menuFechar(); f();
+});
+document.body.dataset.modo = document.body.dataset.modo || "pf";
+menuAtualizar();
 </script>
 </body>
 </html>
