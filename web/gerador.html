@@ -41,6 +41,7 @@ main{max-width:1280px;margin:0 auto;padding:18px 20px 60px}
 nav.modos{background:#0b1d5c;display:flex;gap:4px;padding:6px 20px 0}
 nav.modos .modo{border:0;background:transparent;color:#c8cfe8;padding:8px 18px;border-radius:8px 8px 0 0;cursor:pointer;font:inherit;font-weight:600}
 nav.modos .modo.on{background:var(--bg);color:var(--navy)}
+nav.modos .auto-salvo{margin-left:auto;align-self:center;color:#c8cfe8;font-size:12px;padding-bottom:6px;white-space:nowrap}
 .btn.inv-btn{background:#fff;color:var(--navy);border-color:#fff;font-weight:600}
 .btn.inv-btn:hover{background:#e8ebf7}
 body.modo-inv .so-pf{display:none}
@@ -248,6 +249,7 @@ table.items td.fp-prop{box-shadow:inset 2px 0 0 var(--verde),inset -2px 0 0 var(
   <button class="modo" data-modo="pack" onclick="mudarModo('pack')">Packing List</button>
   <button class="modo" data-modo="preco" onclick="mudarModo('preco')">Formação de Preço</button>
   <button class="modo" data-modo="lista" onclick="mudarModo('lista')">Lista de preço</button>
+  <span id="autoSalvo" class="auto-salvo" title="Os documentos alterados são salvos sozinhos a cada 7 minutos">💾 Salvamento automático a cada 7 min</span>
 </nav>
 
 <main id="pfMain">
@@ -3906,16 +3908,19 @@ function fpNova(){
 const fpChave = s => `${String(s.nome || "").trim()} ${s.data || ""}`.trim();
 async function fpSalvar(){
   if(!String(fpSim.nome || "").trim()){ toast("Dê um nome à simulação antes de salvar."); document.querySelector('#precoMain [data-fp="nome"]').focus(); return; }
+  const r = await fpGravar();
+  toast(`Simulação "${fpSim.nome}" ${r.okNav ? "salva no navegador" : "não coube no navegador"}. ${r.msg}`);
+}
+// grava a simulação no navegador e na pasta (botão Salvar e salvamento automático); devolve {okNav, okPasta, msg}
+async function fpGravar(){
   fpSim.tarifasEUA = fpSim.destino === "eua" ? fpTar() : null; fpGuardar();
   const sims = LS.get("fp_sims", {}); sims[fpChave(fpSim)] = {...fpSim, _salvo: Date.now()};
   const okNav = LS.set("fp_sims", sims);
-  let msg;
   try{
     const {dir, rel} = await fpPastaDestino(await obterPasta(true)), nome = nomePasta(fpSim.nome) + ".json";
     await gravarArquivo(dir, nome, JSON.stringify(fpSim, null, 1));
-    msg = `Gravada também em ${rel}\\${nome}.`;
-  }catch(e){ msg = `Arquivo não gravado na pasta (${e && e.message || "sem acesso"}).`; }
-  toast(`Simulação "${fpSim.nome}" ${okNav ? "salva no navegador" : "não coube no navegador"}. ${msg}`);
+    return {okNav, okPasta: true, msg: `Gravada também em ${rel}\\${nome}.`};
+  }catch(e){ return {okNav, okPasta: false, msg: `Arquivo não gravado na pasta (${e && e.message || "sem acesso"}).`}; }
 }
 let fpSimsPasta = new Map(), fpSimsFiltradas = [];
 async function fpAbrirSalvas(){
@@ -4081,6 +4086,104 @@ async function fpGerarExcel(){
   }
   fpBaixar(buf, nome); toast(`Excel baixado (${nome}). Sem permissão para gravar na pasta do gerador.`);
 }
+</script>
+<script type="text/x-gerador">
+/* =====================================================================
+   SALVAMENTO AUTOMÁTICO
+   A cada 7 minutos, o documento que foi ALTERADO desde a última vez que foi aberto ou salvo
+   (proforma, invoice, packing list e simulação da Formação de Preço) é salvo sozinho, do mesmo
+   jeito que o botão "Salvar" (navegador + pasta do cliente na nuvem). Documento só aberto, sem
+   alteração, não é regravado: assim um rascunho antigo deste navegador não passa por cima do que
+   outro usuário salvou. Se a gravação falhar, tenta de novo na rodada seguinte.
+   ===================================================================== */
+const AUTO_SALVAR_MIN = 7;
+const AUTO_IGNORAR = new Set(["_salvo", "_salvoTs", "_gerado", "_gerada", "_pasta", "atualizada", "atualizado"]);
+const autoFoto = d => d ? JSON.stringify(d, (k, v) => AUTO_IGNORAR.has(k) ? undefined : v) : "";
+const AUTO_DOCS = {
+  pf:   {nome: "Proforma",  doc: () => state},
+  inv:  {nome: "Invoice",   doc: () => inv},
+  pack: {nome: "Packing list", doc: () => pack},
+  fp:   {nome: "Formação de preço", doc: () => fpSim}
+};
+const autoBase = {};
+function autoMarcarSalvo(...tipos){ (tipos.length ? tipos : Object.keys(AUTO_DOCS)).forEach(t => autoBase[t] = autoFoto(AUTO_DOCS[t].doc())); }
+const autoAlterado = t => autoFoto(AUTO_DOCS[t].doc()) !== autoBase[t];
+autoMarcarSalvo();   // o que está na tela ao entrar conta como "salvo"
+
+// salva um tipo de documento sem perguntar nada; devolve o nome do documento salvo, "" se não deu
+async function autoSalvarTipo(t){
+  const fotoAntes = autoFoto(AUTO_DOCS[t].doc());
+  if(t === "pf"){
+    if(!String(state.pf.numero || "").trim() || !(state.itens.length || state.cliente.empresa)) return "";
+    if(!salvarNavegador()) return "";
+    if(state.cliente.empresa && (await salvarNaPastaDoCliente("proforma")).erro) return "";
+    autoBase.pf = fotoAntes; return "Proforma " + state.pf.numero;
+  }
+  if(t === "inv"){
+    if(!inv || !(inv.proforma || inv.numero)) return "";
+    salvarInvoice(false);
+    if((await salvarNaPastaDoCliente("invoice")).erro) return "";
+    autoBase.inv = fotoAntes; return "Invoice " + (inv.numero || inv.proforma);
+  }
+  if(t === "pack"){
+    if(!pack || !(pack.proforma || pack.numero)) return "";
+    salvarPacking(false);
+    if((await salvarNaPastaDoCliente("packing")).erro) return "";
+    autoBase.pack = fotoAntes; autoBase.inv = autoFoto(inv);   // o packing também atualiza a invoice
+    return "Packing list " + (pack.numero || pack.proforma);
+  }
+  if(t === "fp"){
+    if(!fpSim || !String(fpSim.nome || "").trim()) return "";
+    if(!(await fpGravar()).okPasta) return "";
+    autoBase.fp = fotoAntes; return `Simulação "${fpSim.nome}"`;
+  }
+  return "";
+}
+let autoRodando = false;
+async function autoSalvar(){
+  if(autoRodando) return;
+  autoRodando = true;
+  const salvos = [], falhas = [];
+  try{
+    for(const t of Object.keys(AUTO_DOCS)){
+      if(!autoAlterado(t)) continue;
+      try{ const n = await autoSalvarTipo(t); if(n) salvos.push(n); else falhas.push(AUTO_DOCS[t].nome); }
+      catch(e){ console.warn("salvamento automático:", t, e); falhas.push(AUTO_DOCS[t].nome); }
+    }
+  } finally { autoRodando = false; }
+  const hora = new Date().toLocaleTimeString("pt-BR", {hour: "2-digit", minute: "2-digit"}), el = document.getElementById("autoSalvo");
+  if(salvos.length){
+    el.textContent = `💾 Salvo automaticamente às ${hora}`; el.title = salvos.join(", ") + ` (salvamento automático a cada ${AUTO_SALVAR_MIN} min)`;
+    toast(`Salvo automaticamente: ${salvos.join(", ")}.`);
+  }
+  // falha (sem número, sem cliente, sem internet…): mostra, e tenta de novo na próxima rodada
+  if(falhas.length) el.title = `Não foi possível salvar sozinho: ${falhas.join(", ")} (falta número/cliente/nome ou sem conexão). Tenta de novo em ${AUTO_SALVAR_MIN} min.`;
+  return salvos;
+}
+setInterval(autoSalvar, AUTO_SALVAR_MIN * 60000);
+
+// salvar à mão, abrir, criar ou limpar um documento: o que fica na tela passa a ser a referência
+function autoEnvolver(nomeFn, tipos, quando){
+  const orig = window[nomeFn]; if(typeof orig !== "function") return;
+  window[nomeFn] = function(...a){
+    const r = orig.apply(this, a);
+    const marcar = () => { if(!quando || quando(a)) autoMarcarSalvo(...tipos); };
+    if(r && typeof r.then === "function") return r.then(v => { marcar(); return v; });
+    marcar(); return r;
+  };
+}
+autoEnvolver("salvar", ["pf"]);
+autoEnvolver("salvarInvoice", ["inv"], a => a[0]);
+autoEnvolver("salvarPacking", ["pack", "inv"], a => a[0]);
+autoEnvolver("fpSalvar", ["fp"]);
+autoEnvolver("carregar", ["pf"]);
+autoEnvolver("duplicar", ["pf"]);
+autoEnvolver("novaProforma", ["pf"]);
+autoEnvolver("limparTudo", ["pf"]);
+autoEnvolver("criarInvoice", ["inv"]);
+autoEnvolver("criarPacking", ["pack"]);
+autoEnvolver("fpNova", ["fp"]);
+autoEnvolver("fpCarregar", ["fp"]);
 </script>
 <script>
 /* =====================================================================

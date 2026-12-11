@@ -19,6 +19,10 @@ const limpar = () => { try{ localStorage.removeItem(CHAVE); }catch(e){} };
 const vencida = () => Date.now() - ler() > LIMITE;
 
 async function sair(sb, motivo){
+  // antes de sair por falta de uso, salva o que foi alterado e ainda não foi salvo (salvamento automático do gerador)
+  if(motivo === "inatividade" && typeof window.autoSalvar === "function"){
+    try{ await Promise.race([window.autoSalvar(), new Promise(ok => setTimeout(ok, 15000))]); }catch(e){}
+  }
   limpar();
   try{ await sb.auth.signOut(); }catch(e){}
   location.replace("index.html" + (motivo ? "?saiu=" + motivo : ""));
